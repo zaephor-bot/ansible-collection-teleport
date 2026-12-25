@@ -1,0 +1,35 @@
+---
+- name: The throwaway Teleport proxy answers
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # The harness publishes the throwaway container's multiplex proxy port
+    # on the controller and exports it (see test_integration.py); the default
+    # covers a proxy started by hand for a manual run.
+    proxy_url: "{{ lookup('ansible.builtin.env', 'TELEPORT_PROXY_URL', default='https://127.0.0.1:3080') }}"
+    # The harness exports a per-run scratch directory that stays the same
+    # across the repeat applications; a manual run falls back to a per-user
+    # cache path instead of a predictable, shared /tmp location.
+    manual_root: "{{ lookup('ansible.builtin.env', 'HOME', default='/tmp') }}/.cache/zaephor-teleport-integration"
+    integration_root: "{{ lookup('ansible.builtin.env', 'TELEPORT_INTEGRATION_TMP') or manual_root }}"
+  tasks:
+    # The task itself is the assertion: uri fails the playbook unless the
+    # unauthenticated ping answers 200.
+    - name: Ping the Teleport proxy
+      ansible.builtin.uri:
+        url: "{{ proxy_url }}/webapi/ping"
+        validate_certs: false
+        status_code: 200
+
+    - name: Keep the placeholder fixture directory
+      ansible.builtin.file:
+        path: "{{ integration_root }}"
+        state: directory
+        mode: "0755"
+
+    - name: Land the placeholder Teleport fixture
+      ansible.builtin.copy:
+        src: files/teleport.yaml
+        dest: "{{ integration_root }}/teleport.yaml"
+        mode: "0644"

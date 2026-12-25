@@ -1,0 +1,136 @@
+---
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+
+permissions:
+  contents: read
+
+env:
+  NOX_VERSION: 2026.10.20
+  # ansible-core 2.22, the newest on the sanity matrix, needs Python 3.13.
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  lint:
+    name: Lint (yamllint, ansible-lint, ruff, actionlint, changelog fragments)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install nox
+        run: python -m pip install nox==${{ env.NOX_VERSION }}
+      # nox -s lint runs the pre-commit hooks (yamllint, ansible-lint, ruff
+      # check + format, actionlint over .github/workflows/) and then lints the
+      # changelog fragments. .pre-commit-config.yaml pins every linter version.
+      - name: Lint
+        run: nox -s lint
+
+  test:
+    name: Test (ansible-test sanity on the core matrix, unit)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install nox
+        run: python -m pip install nox==${{ env.NOX_VERSION }}
+      # nox -s test runs ansible-test sanity once per ansible-core on the
+      # matrix (current and previous release), then the pytest unit suite.
+      - name: Test
+        run: nox -s test
+
+  # Unlike the sibling collections, this suite runs for real on GitHub-hosted
+  # runners: the harness (tests/integration/test_integration.py) starts a
+  # throwaway Teleport container from the pinned image, counts it provisioned
+  # once its proxy answers, applies every playbook twice - the second run must
+  # change nothing - and then with --check. The one target that needs a real
+  # Teleport cluster runs only on a runner labeled 'self-hosted-teleport' and
+  # is skipped with a warning annotation and a job summary everywhere else.
+  integration:
+    name: Integration tests (throwaway Teleport container)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 40
+    env:
+      # The runner's labels (a repository variable of the same name), so the
+      # harness can gate the cluster target on 'self-hosted-teleport'. That
+      # target also needs TELEPORT_INVENTORY exported by the runner itself;
+      # see AGENTS.md.
+      INTEGRATION_RUNNER_LABEL: ${{ vars.INTEGRATION_RUNNER_LABEL }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install nox
+        run: python -m pip install nox==${{ env.NOX_VERSION }}
+      - name: Integration tests
+        run: nox -s integration
+
+  build:
+    name: Build the collection artifact
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install nox
+        run: python -m pip install nox==${{ env.NOX_VERSION }}
+      - name: Build
+        run: nox -s build
+      - name: Upload the artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: collection-artifact
+          path: dist/
+          if-no-files-found: error
+
+  install-smoke:
+    name: Install the built artifact and resolve it with ansible-doc
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    needs: build
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install nox
+        run: python -m pip install nox==${{ env.NOX_VERSION }}
+      - name: Download the artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: collection-artifact
+          path: dist/
+      # Installs dist/zaephor-teleport-*.tar.gz into a scratch collections
+      # path and fails unless ansible-doc -l -j zaephor.teleport resolves it
+      # (the list form exits non-zero when the collection is missing).
+      - name: Install smoke test
+        run: nox -s install-smoke

@@ -1,0 +1,11 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: false
+  tasks:
+    # Replace with the role under test, e.g.
+    #   ansible.builtin.import_role:
+    #     name: zaephor.teleport.<role>
+    - name: Report the scenario target
+      ansible.builtin.debug:
+        msg: Replace this task with the role the scenario converges.

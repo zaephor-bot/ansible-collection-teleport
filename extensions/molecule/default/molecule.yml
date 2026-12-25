@@ -1,0 +1,11 @@
+---
+dependency:
+  name: galaxy
+driver:
+  name: default
+platforms:
+  - name: teleport-1.example.com
+provisioner:
+  name: ansible
+verifier:
+  name: ansible

@@ -1,0 +1,11 @@
+---
+# Placeholder Teleport configuration the integration playbooks converge.
+# Real fixtures will carry a real cluster's shape once content lands; this
+# file only proves the suite applies and idempotently re-applies fixtures.
+teleport:
+  nodename: teleport-1.example.com
+  data_dir: /var/lib/teleport
+auth_service:
+  enabled: "yes"
+proxy_service:
+  enabled: "yes"

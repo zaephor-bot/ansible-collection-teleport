@@ -1,0 +1,9 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    # Replace with ansible.builtin.assert tasks for the role's end state.
+    - name: Report the scenario verifier
+      ansible.builtin.debug:
+        msg: Replace this task with the scenario assertions.

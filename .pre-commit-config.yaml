@@ -1,0 +1,38 @@
+---
+# Single source of truth for every linter version, and for the ansible-core the
+# ansible-lint hook runs on (noxfile.py reads that pin back for its sessions).
+# CI runs `nox -s lint`, which runs these hooks, so local hooks and CI always
+# use the same versions.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+  - repo: https://github.com/ansible/ansible-lint
+    rev: v26.11.1
+    hooks:
+      - id: ansible-lint
+        # The hook defaults to python3.14 and an unpinned ansible-core; use the
+        # interpreter running pre-commit and pin the core noxfile.py expects.
+        language_version: python3
+        additional_dependencies:
+          - ansible-core==2.22.1
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        args:
+          - --fix
+      - id: ruff-format
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
