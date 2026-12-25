@@ -1,0 +1,294 @@
+---
+name: Release
+
+# The maintenance job keeps exactly one open release pull request for the
+# default branch; approving and merging that pull request is the release, and
+# the tag-and-release job publishes what the merge landed. Workflow events
+# created by GITHUB_TOKEN do not start other workflows, so the tag, the build,
+# and the release run in the job that handles the merge, never in a workflow
+# that listens for tag pushes (none does).
+on:
+  push:
+    branches:
+      # Keep in sync with the base recorded below and with the release job's
+      # head-branch literal; repository-specific values live here or in galaxy.yml.
+      - main
+  pull_request:
+    types:
+      - closed
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_BRANCH: release/next
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  release-pr:
+    name: Maintain the release pull request
+    if: github.event_name == 'push'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      # Rebuilds and pushes the release branch and opens or edits its pull request.
+      contents: write
+      pull-requests: write
+    concurrency:
+      # Serialize maintenance runs so a stale run cannot force-push over a newer one.
+      group: release-pr-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # Full history and tags: the plan reads the newest v* tag, and the
+          # release branch is rebuilt from the commit that triggered this run.
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install the pinned tooling
+        run: |
+          # Every pin is read from its pinning place (AGENTS.md): noxfile.py
+          # pins antsibull-changelog and PyYAML, .pre-commit-config.yaml pins
+          # the ansible-core that antsibull-changelog shells out to for plugin
+          # discovery and that builds the artifact.
+          antsibull_version="$(sed -n 's/^[[:space:]]*"antsibull-changelog": "\([^"]*\)",$/\1/p' noxfile.py)"
+          pyyaml_version="$(sed -n 's/^[[:space:]]*"PyYAML": "\([^"]*\)",$/\1/p' noxfile.py)"
+          ansible_core_version="$(sed -n 's/.*ansible-core==\([0-9][0-9.]*\).*/\1/p' .pre-commit-config.yaml)"
+          for pin in \
+            "antsibull-changelog=$antsibull_version" \
+            "PyYAML=$pyyaml_version" \
+            "ansible-core=$ansible_core_version"; do
+            if [ -z "${pin#*=}" ]; then
+              echo "::error::could not read the pinned version of ${pin%%=*}"
+              exit 1
+            fi
+          done
+          python -m pip install \
+            "antsibull-changelog==$antsibull_version" \
+            "PyYAML==$pyyaml_version" \
+            "ansible-core==$ansible_core_version"
+      - name: Record the collection identity
+        run: |
+          python - <<'EOF' >> "$GITHUB_ENV"
+          import yaml
+
+          galaxy = yaml.safe_load(open("galaxy.yml", encoding="utf-8"))
+          print(f"COLLECTION_NAMESPACE={galaxy['namespace']}")
+          print(f"COLLECTION_NAME={galaxy['name']}")
+          EOF
+      - name: Plan the next release
+        id: plan
+        run: |
+          latest_tag="$(git tag --list 'v[0-9]*' | sort -rV | head -n 1)"
+          args=()
+          if [ -n "$latest_tag" ]; then
+            args+=(--latest-tag "$latest_tag")
+          fi
+          python .github/scripts/plan_release.py \
+            --galaxy galaxy.yml \
+            --fragments changelogs/fragments \
+            --changelog changelogs/changelog.yaml \
+            "${args[@]}"
+      - name: Note that nothing is pending
+        if: steps.plan.outputs.pending != 'true'
+        run: |
+          echo "No changelog fragments are pending since the last tag; the release pull request is left untouched." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Stage the checkout as an Ansible collection
+        if: steps.plan.outputs.pending == 'true'
+        run: |
+          # antsibull-changelog discovers new plugins and modules by running
+          # ansible-doc over an ansible_collections layout, like noxfile.py does.
+          collection="$RUNNER_TEMP/collections/ansible_collections/$COLLECTION_NAMESPACE/$COLLECTION_NAME"
+          mkdir -p "$(dirname "$collection")"
+          ln -s "$GITHUB_WORKSPACE" "$collection"
+          echo "ANSIBLE_COLLECTIONS_PATH=$RUNNER_TEMP/collections" >> "$GITHUB_ENV"
+      - name: Assemble the changelog
+        if: steps.plan.outputs.pending == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: antsibull-changelog release --version "$RELEASE_VERSION"
+      - name: Set the planned version in galaxy.yml
+        if: steps.plan.outputs.pending == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          if [ "$(grep -c '^version: ' galaxy.yml)" -ne 1 ]; then
+            echo "::error::galaxy.yml must carry exactly one 'version:' line"
+            exit 1
+          fi
+          sed -i "s/^version: .*/version: $RELEASE_VERSION/" galaxy.yml
+      - name: Push the release branch
+        if: steps.plan.outputs.pending == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$RELEASE_BRANCH"
+          git add -- galaxy.yml changelogs CHANGELOG.rst
+          git commit -m "chore(release): v$RELEASE_VERSION"
+          git push --force origin "$RELEASE_BRANCH"
+      - name: Render the release notes
+        if: steps.plan.outputs.pending == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          python .github/scripts/release_notes.py \
+            --version "$RELEASE_VERSION" \
+            --output "$RUNNER_TEMP/release-notes.md"
+          {
+            echo "### Planned release v$RELEASE_VERSION"
+            echo
+            cat "$RUNNER_TEMP/release-notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Open or update the release pull request
+        if: steps.plan.outputs.pending == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          title="chore(release): v$RELEASE_VERSION"
+          {
+            echo "This pull request releases \`v$RELEASE_VERSION\`. The release workflow"
+            echo "creates and keeps updating it as merges land; approving and merging"
+            echo "it is the release, so no other action is needed."
+            echo
+            echo "**Does CI run on this pull request?** Not automatically. It is opened"
+            echo "and updated with the repository's default \`GITHUB_TOKEN\`, and pull"
+            echo "requests created that way start their \`pull_request\` workflow runs in"
+            echo "an approval-required state: a maintainer selects **Approve workflows"
+            echo "to run** here to start \`ci.yml\`. No secret-backed token is used; the"
+            echo "release gate is the review and merge of this pull request itself."
+            echo
+            echo "## Changelog for v$RELEASE_VERSION"
+            echo
+            cat "$RUNNER_TEMP/release-notes.md"
+          } > "$RUNNER_TEMP/pr-body.md"
+          # The same-repository filter keeps a fork pull request whose branch is
+          # also named like RELEASE_BRANCH from being picked as the release pull request.
+          number="$(gh pr list --state open --limit 100 \
+            --json number,headRefName,isCrossRepository \
+            --jq '.[] | select(.headRefName == env.RELEASE_BRANCH and .isCrossRepository == false) | .number' \
+            | head -n 1)"
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md"
+          else
+            gh pr create \
+              --base "${GITHUB_REF_NAME}" \
+              --head "$RELEASE_BRANCH" \
+              --title "$title" \
+              --body-file "$RUNNER_TEMP/pr-body.md"
+          fi
+
+  tag-and-release:
+    name: Tag and publish the release
+    # Runs only for a merged, same-repository pull request whose head branch is
+    # the release branch. The branch literal mirrors env.RELEASE_BRANCH (a
+    # job-level `if` cannot read the env context); the head-repository check
+    # keeps fork pull requests out even when their branch name matches. The
+    # pull_request event itself identifies the merge, so the job never has to
+    # parse commit messages.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'release/next' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      # Creates the vX.Y.Z tag and the GitHub release; never edits a pull request.
+      contents: write
+    steps:
+      - name: Check out the merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install the pinned tooling
+        run: |
+          # PyYAML backs the release scripts; ansible-core builds the artifact.
+          # Both pins are read from their pinning places (noxfile.py,
+          # .pre-commit-config.yaml), exactly like in the maintenance job.
+          pyyaml_version="$(sed -n 's/^[[:space:]]*"PyYAML": "\([^"]*\)",$/\1/p' noxfile.py)"
+          ansible_core_version="$(sed -n 's/.*ansible-core==\([0-9][0-9.]*\).*/\1/p' .pre-commit-config.yaml)"
+          for pin in "PyYAML=$pyyaml_version" "ansible-core=$ansible_core_version"; do
+            if [ -z "${pin#*=}" ]; then
+              echo "::error::could not read the pinned version of ${pin%%=*}"
+              exit 1
+            fi
+          done
+          python -m pip install "PyYAML==$pyyaml_version" "ansible-core==$ansible_core_version"
+      - name: Read the release from galaxy.yml
+        id: release
+        # The merged pull request set galaxy.yml to the release version; the
+        # assignment runs in Python first so a failure fails this step.
+        run: |
+          python - <<'EOF' >> "$GITHUB_OUTPUT"
+          import yaml
+
+          galaxy = yaml.safe_load(open("galaxy.yml", encoding="utf-8"))
+          print(f"version={galaxy['version']}")
+          print(f"namespace={galaxy['namespace']}")
+          print(f"name={galaxy['name']}")
+          EOF
+      - name: Render the release notes
+        # Rendering the vX.Y.Z section doubles as the check that the merged
+        # changelog actually assembled this release; it fails when it did not.
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python .github/scripts/release_notes.py \
+            --version "$RELEASE_VERSION" \
+            --output "$RUNNER_TEMP/release-notes.md"
+      - name: Refuse to overwrite an existing tag or release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          tag="v$RELEASE_VERSION"
+          if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
+            echo "::error::tag $tag already exists; refusing to overwrite it"
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::a GitHub release for $tag already exists; refusing to overwrite it"
+            exit 1
+          fi
+      - name: Build the collection artifact
+        id: build
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          COLLECTION_NAMESPACE: ${{ steps.release.outputs.namespace }}
+          COLLECTION_NAME: ${{ steps.release.outputs.name }}
+        run: |
+          artifact="dist/$COLLECTION_NAMESPACE-$COLLECTION_NAME-$RELEASE_VERSION.tar.gz"
+          mkdir -p dist
+          ansible-galaxy collection build --force --output-path dist
+          if [ ! -f "$artifact" ]; then
+            echo "::error::the build produced no $artifact"
+            exit 1
+          fi
+          echo "ARTIFACT=$artifact" >> "$GITHUB_OUTPUT"
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          ARTIFACT: ${{ steps.build.outputs.artifact }}
+        run: |
+          tag="v$RELEASE_VERSION"
+          # gh creates the tag on the merge commit as part of the release, so a
+          # failed run never leaves a tag behind for the rerun to trip over.
+          gh release create "$tag" "$ARTIFACT" \
+            --target "$MERGE_SHA" \
+            --title "$tag" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

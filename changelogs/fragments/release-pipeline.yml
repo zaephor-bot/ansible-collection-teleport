@@ -1,0 +1,5 @@
+---
+minor_changes:
+  - Add an approval-gated release pipeline that keeps one release pull request, assembles
+    the changelog with ``antsibull-changelog release``, and tags and publishes GitHub
+    releases when it merges.

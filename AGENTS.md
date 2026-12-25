@@ -84,6 +84,5 @@ Do not invent a second layout here.
   jobs off that runner.
 - Actions are pinned to full commit SHAs; Dependabot covers the
   `github-actions` ecosystem.
-- CI uses no secrets; the only permission is the top-level `contents: read`.
-- There is no release workflow on purpose: the release pipeline is a separate
-  ticket and is built after this scaffold.
+- `ci.yml` uses no secrets; the only permission it grants is the top-level
+  `contents: read`.

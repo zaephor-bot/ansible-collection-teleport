@@ -1,7 +1,9 @@
 ---
 # antsibull-changelog configuration; `nox -s lint` lints the fragments against it.
 add_plugin_period: true
-changelog_nice_yaml: false
+# Nice YAML keeps the generated changelog.yaml inside the repo's yamllint rules;
+# `nox -s lint` runs on every file the release pull request lands.
+changelog_nice_yaml: true
 changelog_sort: alphanumerical
 changes_file: changelog.yaml
 changes_format: combined
