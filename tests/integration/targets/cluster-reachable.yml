@@ -1,0 +1,21 @@
+---
+- name: Require the inventory to carry Teleport hosts
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # An inventory whose teleport group matches nothing would make the play
+    # below pass vacuously; fail first instead of proving nothing.
+    - name: The teleport group must not be empty
+      ansible.builtin.assert:
+        that: groups['teleport'] | length > 0
+        quiet: true
+
+- name: Reach a real Teleport cluster
+  hosts: teleport
+  gather_facts: false
+  # The harness gates this playbook on RUNNER_LABEL_GATES: it runs only on a
+  # 'self-hosted-teleport' runner, against that runner's TELEPORT_INVENTORY.
+  tasks:
+    - name: The Teleport hosts answer
+      ansible.builtin.ping:

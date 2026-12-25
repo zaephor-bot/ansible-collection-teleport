@@ -1,0 +1,7 @@
+# Inventory for the integration suite. Replace the teleport group with the
+# endpoints a scenario needs; reserved names (example.com) until then. A
+# runner with real endpoints points TELEPORT_INVENTORY at its own inventory
+# instead, so that no real host has to be committed.
+
+[teleport]
+teleport-1.example.com

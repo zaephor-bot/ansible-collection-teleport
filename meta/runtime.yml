@@ -1,0 +1,4 @@
+---
+# Minimum ansible-core for consumers; CORE_MATRIX in noxfile.py tests the
+# current and the previous release above it.
+requires_ansible: ">=2.21.0"

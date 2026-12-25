@@ -1,0 +1,7 @@
+---
+profile: min
+offline: true
+exclude_paths:
+  - .nox/
+  - .venv/
+  - dist/

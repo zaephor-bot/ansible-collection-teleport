@@ -1,0 +1,40 @@
+---
+namespace: zaephor
+name: teleport
+version: 0.1.0
+readme: README.md
+authors:
+  - zaephor-org
+description: Ansible content for operating Teleport infrastructure.
+license:
+  - MIT
+license_file: LICENSE
+tags:
+  - teleport
+  - access
+  - ssh
+repository: https://github.com/zaephor-org/ansible-collection-teleport
+homepage: https://github.com/zaephor-org/ansible-collection-teleport
+issues: https://github.com/zaephor-org/ansible-collection-teleport/issues
+# Development-only content stays out of the built artifact (see AGENTS.md).
+build_ignore:
+  - .github
+  - .ansible-lint
+  - .editorconfig
+  - .gitignore
+  - .nox
+  - .pre-commit-config.yaml
+  - .pytest_cache
+  - .ruff_cache
+  - .venv
+  - __pycache__
+  - AGENTS.md
+  - SECURITY.md
+  - dist
+  - docs
+  - extensions
+  - noxfile.py
+  - ruff.toml
+  - tests
+  - .yamllint
+dependencies: {}

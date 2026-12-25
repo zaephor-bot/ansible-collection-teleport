@@ -1,0 +1,15 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Tool environments and caches
+.nox/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Build artifacts
+dist/
+
+# ansible-test results
+tests/output/
