@@ -1,0 +1,6 @@
+---
+bugfixes:
+  - >-
+    Integration harness - pull the throwaway Teleport image with a bounded retry so
+    the transient ECR Public anonymous-pull throttle ("Data limit exceeded") no
+    longer fails CI outright.

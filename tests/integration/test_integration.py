@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 import uuid
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -58,6 +58,13 @@ TELEPORT_IMAGE = os.environ.get(
 # other's container, so the fixture never has to tear a stranger's down.
 CONTAINER_NAME = f"zaephor-teleport-integration-{uuid.uuid4().hex[:12]}"
 PROXY_TIMEOUT = 120.0
+# ECR Public throttles anonymous pulls once the publisher's data-transfer
+# allowance is spent for the hour, answering "Data limit exceeded"; shared
+# GitHub runner addresses hit that transient throttle regularly. Pull the
+# pinned image explicitly with a bounded backoff instead of letting one
+# `docker run` do an all-or-nothing implicit pull.
+PULL_ATTEMPTS = 6
+PULL_BACKOFF_SECONDS = 45.0
 
 # Targets that need a real Teleport cluster (the throwaway container only
 # proves a proxy answers) run on a runner labeled 'self-hosted-teleport' that
@@ -144,6 +151,37 @@ def _docker(arguments: list[str], *, what: str) -> str:
     return probe.stdout
 
 
+def _pull_image(
+    image: str,
+    *,
+    runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Pull ``image``, retrying the transient registry throttle with a fixed backoff.
+
+    ``runner`` and ``sleep`` are injection seams for the unit tests; production
+    callers pass nothing and get the real subprocess and sleep.
+    """
+    run = runner or (
+        lambda command: subprocess.run(command, check=False, capture_output=True, text=True)
+    )
+    for attempt in range(1, PULL_ATTEMPTS + 1):
+        probe = run(["docker", "pull", image])
+        if probe.returncode == 0:
+            return
+        if attempt == PULL_ATTEMPTS:
+            pytest.fail(
+                f"`docker pull {image}` still failed after {PULL_ATTEMPTS} attempts:\n"
+                f"{probe.stderr.strip()}"
+            )
+        warnings.warn(
+            f"`docker pull {image}` failed (attempt {attempt}/{PULL_ATTEMPTS}), "
+            f"retrying in {PULL_BACKOFF_SECONDS:.0f}s: {probe.stderr.strip()}",
+            stacklevel=1,
+        )
+        sleep(PULL_BACKOFF_SECONDS)
+
+
 def _wait_for_proxy(url: str, container: str | None) -> None:
     """Poll until the Teleport proxy answers, so provisioning means serving."""
     unverified = ssl.create_default_context()
@@ -204,6 +242,10 @@ def teleport_proxy() -> Iterator[str]:
                     "docker is required to provision the throwaway Teleport container; "
                     "install docker or point TELEPORT_PROXY_URL at a running proxy"
                 )
+            # The pull happens before any `docker run` so the whole provisioning
+            # path uses a local image; the retry rides out the ECR Public
+            # anonymous-pull throttle that fails an implicit pull outright.
+            _pull_image(TELEPORT_IMAGE)
             config = Path(scratch) / "teleport.yaml"
             config.write_text(
                 _docker(
