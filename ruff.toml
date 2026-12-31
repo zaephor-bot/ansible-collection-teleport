@@ -11,3 +11,11 @@ select = [
     "UP", # pyupgrade
     "W",  # pycodestyle warnings
 ]
+
+[lint.per-file-ignores]
+# Sanity's import-before-documentation check forces module imports below the
+# documentation block, which is exactly what E402 rejects. UP is off for the
+# same files: this ruff cannot set a per-file Python target, and pyupgrade
+# running against the py313 default would rewrite plugins/ into syntax
+# Python 3.9 rejects (datetime.UTC, X | Y unions).
+"plugins/**" = ["E402", "UP"]

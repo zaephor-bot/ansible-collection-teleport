@@ -8,11 +8,11 @@ authors:
 description: Ansible content for operating Teleport infrastructure.
 license:
   - MIT
-license_file: LICENSE
 tags:
   - teleport
   - access
   - ssh
+  - security
 repository: https://github.com/zaephor-org/ansible-collection-teleport
 homepage: https://github.com/zaephor-org/ansible-collection-teleport
 issues: https://github.com/zaephor-org/ansible-collection-teleport/issues

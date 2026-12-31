@@ -35,8 +35,44 @@ jobs:
       - name: Lint
         run: nox -s lint
 
+  sanity:
+    name: Sanity (ansible-test --docker default on the core matrix)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Mirrors CORE_MATRIX in noxfile.py: the current and the previous
+        # ansible-core release. Each row is its own job, so one core version
+        # failing cannot hide the other's result.
+        ansible-core: ["2.22.1", "2.21.7"]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # Sanity must not run on the controller's Python alone: --docker default
+      # runs the checks inside the default ansible-test container against
+      # every supported target Python, 3.9 included, which is the floor the
+      # ruff per-file configuration in ruff.toml keeps plugins/ compatible
+      # with. The collection is staged into a fresh mktemp directory (never a
+      # shared fixed path) so persistent or concurrent runners cannot see a
+      # stale copy: ansible-test only resolves collections under
+      # .../ansible_collections/<namespace>/<name>.
+      - name: Run ansible-test sanity in the default container
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          mkdir -p "$scratch/ansible_collections/zaephor"
+          cp -a "$GITHUB_WORKSPACE" "$scratch/ansible_collections/zaephor/teleport"
+          python -m pip install --quiet "ansible-core==${{ matrix.ansible-core }}"
+          cd "$scratch/ansible_collections/zaephor/teleport"
+          ansible-test sanity --docker default
+
   test:
-    name: Test (ansible-test sanity on the core matrix, unit)
+    name: Test (unit)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -48,10 +84,8 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install nox
         run: python -m pip install nox==${{ env.NOX_VERSION }}
-      # nox -s test runs ansible-test sanity once per ansible-core on the
-      # matrix (current and previous release), then the pytest unit suite.
       - name: Test
-        run: nox -s test
+        run: nox -s unit
 
   # Unlike the sibling collections, this suite runs for real on GitHub-hosted
   # runners: the harness (tests/integration/test_integration.py) starts a
@@ -135,6 +169,7 @@ jobs:
     timeout-minutes: 5
     needs:
       - lint
+      - sanity
       - test
       - integration
       - build

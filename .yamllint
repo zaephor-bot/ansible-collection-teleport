@@ -1,12 +1,31 @@
+# yamllint configuration — https://yamllint.readthedocs.io/en/stable/configuration.html
+# ansible-lint lints the same files with this configuration, so every rule the
+# two tools share (line length above all) is defined once, here.
 ---
 extends: default
+
 ignore: |
+  .ansible/
+  .cache/
+  .git/
   .nox/
+  .pytest_cache/
+  .ruff_cache/
   .venv/
   dist/
   tests/output/
+
 rules:
+  braces:
+    max-spaces-inside: 1
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
   line-length:
     max: 120
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+  # Ansible YAML keys on `on` (the CI workflow triggers); values stay strict.
   truthy:
     check-keys: false

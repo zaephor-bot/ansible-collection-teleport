@@ -13,3 +13,6 @@ dist/
 
 # ansible-test results
 tests/output/
+
+# antsibull-changelog plugin cache (regenerated on demand)
+changelogs/.plugin-cache.yaml
