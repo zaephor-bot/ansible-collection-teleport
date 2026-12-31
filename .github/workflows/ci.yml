@@ -5,13 +5,7 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
 
 permissions:
   contents: read
@@ -134,3 +128,28 @@ jobs:
       # (the list form exits non-zero when the collection is missing).
       - name: Install smoke test
         run: nox -s install-smoke
+
+  gate:
+    name: Gate
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    needs:
+      - lint
+      - test
+      - integration
+      - build
+      - install-smoke
+    if: always()
+    steps:
+      - name: Fail unless every covered job succeeded
+        run: |
+          failed=false
+          for result in ${{ join(needs.*.result, ' ') }}; do
+            if [ "$result" != success ]; then
+              failed=true
+            fi
+          done
+          if $failed; then
+            echo "At least one required job did not succeed" >&2
+            exit 1
+          fi
